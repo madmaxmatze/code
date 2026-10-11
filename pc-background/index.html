@@ -2088,7 +2088,8 @@
             },
             y: {
               ...commonOptions.scales.y,
-              suggestedMax: dailyQuotaMin,
+              // Mindestens 80 min, damit die Skala beim Monatswechsel nicht springt.
+              suggestedMax: Math.max(80, dailyQuotaMin),
               ticks: {
                 ...commonOptions.scales.y.ticks,
                 callback: (value) => String(Math.round(value)) + "m",
