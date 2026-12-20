@@ -10,9 +10,18 @@
        *
        * ZWECK:
        *   Dieses Dashboard zeigt die Spielzeit von Kindern auf einem Gaming-PC.
-       *   Es wird als Webseite im Hintergrund (z. B. via „Website als Desktophintergrund“)
-       *   angezeigt, damit die Kinder auf einen Blick sehen: Stunden diesen Monat,
-       *   Verlauf pro Tag/Monat, und welche Spiele wie viel Zeit verbraucht haben.
+       *   Es wird als Desktophintergrund angezeigt, damit die Kinder auf einen Blick
+       *   sehen: Stunden diesen Monat, Verlauf pro Tag/Monat, und welche Spiele wie
+       *   viel Zeit verbraucht haben.
+       *
+       * LAUFZEITUMGEBUNG:
+       *   Lively Wallpaper (Windows, https://www.rocksdanister.com/lively/) zeigt die
+       *   Seite als Web-Wallpaper an. Lively rendert Webseiten mit einem eingebetteten
+       *   Chromium (WebView2), daher stehen moderne Web-APIs zur Verfügung.
+       *   - Klicks (Refresh-Button, Monatsnavigation) erreichen die Seite nur, wenn
+       *     Lively Mauseingaben an das Wallpaper weiterleitet.
+       *   - Lively kann das Wallpaper pausieren, solange ein Spiel im Vollbild läuft.
+       *     Alles, was per Timer oder Polling läuft, holt den Stand beim Fortsetzen nach.
        *
        * DATENQUELLE:
        *   ActivityWatch (https://activitywatch.net). Es werden Fenster-Events ausgewertet
@@ -38,6 +47,17 @@
        *     Ladeversuch gegen data_source; bei Erfolg wird in localStorage gespeichert.
        *   - „Aktuelles Datum“ basiert auf dem jüngsten Event im Datensatz, nicht auf
        *     dem echten heutigen Datum, damit historische Exporte stabil bleiben.
+       *   - Gamepad-Anzeige (unter dem Refresh-Button): nutzt die Gamepad API
+       *     (navigator.getGamepads). Aus Datenschutzgründen meldet der Browser einen
+       *     Controller erst, nachdem auf ihm eine Taste gedrückt wurde. Bis dahin zeigt
+       *     die Sektion ein stark ausgegrautes Controller-Symbol; das ist so gewollt.
+       *     Pro erkanntem Controller ein Symbol, das bei Tastendruck oder Stick-Bewegung
+       *     aufblinkt. Steam Input oder DS4Windows können einen echten Controller
+       *     zusätzlich als virtuellen Xbox-Controller melden; dann erscheinen zwei
+       *     Symbole (Tooltip „#index | id“). Diagnose in der Browser-Konsole: jede
+       *     Eingabe (Tastendruck, Stick-Bewegung) loggt eine Zeile „#index | id“,
+       *     z. B. „#3 | 8BitDo Pro 2 (STANDARD GAMEPAD)“. Klick auf ein Symbol loggt
+       *     zusätzlich das mapping. Erfordert einen sicheren Kontext (https oder localhost).
        *
        * STRUKTUR:
        *   CONFIG → loadEvents (Settings/classes + Export bei AW-API, Filter, Cache) →
@@ -45,6 +65,8 @@
        *   Jahr/Monat/Tag, monthlyByYearMonth für variable Zeiträume) →
        *   applyData → updateQuotaDisplay + renderCharts (Chart.js: Pro Monat,
        *   Pro Jahr, Pro Jahr & Spiel; Spiele unter 3h als Honarable Mentions).
+       *   Unabhängig davon: initGamepadStatus → pollGamepads (requestAnimationFrame)
+       *   → renderGamepadStatus bei Änderung + flashGamepadIcon bei Eingabe.
        */
 
       const CONFIG = {
@@ -167,11 +189,19 @@
         --dashboard-scale: 1;
       }
 
-      #bg-cycle-btn {
+      /* Linke Seitenleiste neben dem Panel: Refresh-Button + Gamepad-Anzeige */
+      #side-controls {
         position: absolute;
         top: 0;
         left: 0;
         z-index: 20;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        width: 2.25rem;
+      }
+
+      #bg-cycle-btn {
         display: inline-flex;
         align-items: center;
         justify-content: center;
@@ -208,6 +238,41 @@
         height: 1.15rem;
       }
 
+      /* Gamepad-Anzeige: gleiche Optik und Breite wie der Refresh-Button */
+      #gamepad-status {
+        box-sizing: border-box;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 0.4rem;
+        width: 100%;
+        padding: 0.55rem 0;
+        border-radius: 12px;
+        background: rgba(0, 0, 0, 0.38);
+        color: #f8fafc;
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+        backdrop-filter: blur(10px);
+      }
+
+      /* Aufblinken bei Controller-Eingabe: siehe flashGamepadIcon() */
+      #gamepad-status .gamepad-icon {
+        display: block;
+        width: 1.25rem;
+        height: 1.25rem;
+        cursor: pointer;
+      }
+
+      #gamepad-status .gamepad-icon svg {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+
+      /* Kein Controller erkannt: stark ausgegrautes Symbol */
+      #gamepad-status .gamepad-icon.is-unknown {
+        opacity: 0.2;
+      }
+
       /* Wrapper: Breite skaliert, Höhe folgt dem Inhalt (zoom vergrößert Layout) */
       .stats-panel-wrapper {
         position: fixed;
@@ -221,7 +286,7 @@
         pointer-events: none;
       }
 
-      .stats-panel-wrapper > #bg-cycle-btn,
+      .stats-panel-wrapper > #side-controls,
       .stats-panel-wrapper > #stats-panel {
         pointer-events: auto;
       }
@@ -607,19 +672,24 @@
 
   <body>
       <div class="stats-panel-wrapper">
-      <button
-        id="bg-cycle-btn"
-        type="button"
-        title="Hintergrund wechseln und Daten neu laden"
-        aria-label="Hintergrund wechseln und Daten neu laden"
-      >
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-          <path d="M3 3v5h5" />
-          <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
-          <path d="M16 16h5v5" />
-        </svg>
-      </button>
+      <div id="side-controls">
+        <button
+          id="bg-cycle-btn"
+          type="button"
+          title="Hintergrund wechseln und Daten neu laden"
+          aria-label="Hintergrund wechseln und Daten neu laden"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+            <path d="M3 3v5h5" />
+            <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+            <path d="M16 16h5v5" />
+          </svg>
+        </button>
+
+        <!-- Inhalt wird von renderGamepadStatus() gesetzt -->
+        <div id="gamepad-status" role="status" aria-live="polite"></div>
+      </div>
 
       <div id="stats-panel">
         <div id="dev-badge">DEV DATA</div>
@@ -785,7 +855,7 @@
         // Nach der Skalierung Chart.js informieren, damit Hit-Tests (Tooltips)
         // wieder zur sichtbaren Größe passen.
         requestAnimationFrame(() => {
-          updateBgCycleBtnPosition();
+          updateSideControlsPosition();
           if (dayChartInstance) {
             dayChartInstance.resize();
           }
@@ -798,18 +868,19 @@
         });
       }
 
-      function updateBgCycleBtnPosition() {
+      /** Seitenleiste (Refresh-Button + Gamepad-Anzeige) links oben neben das skalierte Panel setzen. */
+      function updateSideControlsPosition() {
         const panel = document.getElementById("stats-panel");
-        const btn = document.getElementById("bg-cycle-btn");
+        const sideControls = document.getElementById("side-controls");
         const wrapper = document.querySelector(".stats-panel-wrapper");
-        if (!panel || !btn || !wrapper) return;
+        if (!panel || !sideControls || !wrapper) return;
 
         const panelRect = panel.getBoundingClientRect();
         const wrapperRect = wrapper.getBoundingClientRect();
         const gapPx = 8;
 
-        btn.style.top = `${panelRect.top - wrapperRect.top}px`;
-        btn.style.left = `${panelRect.left - wrapperRect.left - btn.offsetWidth - gapPx}px`;
+        sideControls.style.top = `${panelRect.top - wrapperRect.top}px`;
+        sideControls.style.left = `${panelRect.left - wrapperRect.left - sideControls.offsetWidth - gapPx}px`;
       }
 
       /** Stunden als H:MM (z. B. 1,25 h → 1:15). Minuten-Angaben bleiben unverändert. */
@@ -2430,6 +2501,204 @@
         }, intervalMs);
       }
 
+      // -----------------------------------------------------------------------
+      // Gamepad-Anzeige (Seitenleiste unter dem Refresh-Button)
+      // -----------------------------------------------------------------------
+
+      /** Controller-Symbol (Lucide „gamepad-2“, ISC-Lizenz). */
+      const GAMEPAD_ICON_SVG =
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+        '<line x1="6" x2="10" y1="11" y2="11" />' +
+        '<line x1="8" x2="8" y1="9" y2="13" />' +
+        '<line x1="15" x2="15.01" y1="12" y2="12" />' +
+        '<line x1="18" x2="18.01" y1="10" y2="10" />' +
+        '<path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z" />' +
+        "</svg>";
+
+      /** Achsen-Änderung (Stick/Trigger), ab der eine Bewegung als Eingabe zählt. Filtert Stick-Drift. */
+      const GAMEPAD_AXIS_ACTIVITY_DELTA = 0.2;
+      /** Mindestabstand zwischen zwei Blink-Starts, damit Dauer-Bewegung nicht flackert. */
+      const GAMEPAD_FLASH_MIN_INTERVAL_MS = 150;
+
+      /** Pro Gamepad-Index: { icon, pressedRef, axesRef, lastFlashAt } */
+      let gamepadStates = new Map();
+      /** Zuletzt gerenderte Kombination aus Index und Gerätename; bei Änderung neu zeichnen. */
+      let gamepadRenderKey = null;
+
+      function getConnectedGamepads() {
+        if (typeof navigator.getGamepads !== "function") return [];
+        let pads;
+        try {
+          pads = navigator.getGamepads();
+        } catch (e) {
+          return [];
+        }
+        return Array.from(pads || [])
+          .filter((gp) => gp && gp.connected)
+          .sort((a, b) => a.index - b.index);
+      }
+
+      function createGamepadIcon() {
+        const icon = document.createElement("span");
+        icon.className = "gamepad-icon";
+        icon.innerHTML = GAMEPAD_ICON_SVG;
+        return icon;
+      }
+
+      /** Leer: ein stark ausgegrautes Symbol. Sonst ein Symbol pro Controller, untereinander. */
+      function renderGamepadStatus(pads, emptyHint) {
+        const container = document.getElementById("gamepad-status");
+        if (!container) return;
+        container.replaceChildren();
+
+        const nextStates = new Map();
+        if (!pads.length) {
+          const unknown = createGamepadIcon();
+          unknown.classList.add("is-unknown");
+          container.append(unknown);
+          container.title =
+            emptyHint || "Kein Controller erkannt. Zum Anzeigen eine Taste am Controller drücken.";
+          container.setAttribute("aria-label", "Kein Controller erkannt");
+        } else {
+          pads.forEach((gp) => {
+            const icon = createGamepadIcon();
+            icon.title = `#${gp.index} | ${gp.id}`;
+            icon.dataset.gamepadIndex = String(gp.index);
+            container.append(icon);
+            const prev = gamepadStates.get(gp.index);
+            const samePad = prev && prev.id === gp.id;
+            nextStates.set(gp.index, {
+              id: gp.id,
+              icon,
+              // Neuer Controller: leere Referenz, damit der Tastendruck, der ihn
+              // sichtbar gemacht hat, gleich geloggt wird und aufblinkt.
+              pressedRef: samePad ? prev.pressedRef : [],
+              axesRef: samePad ? prev.axesRef : null,
+              lastFlashAt: 0,
+            });
+          });
+          container.title = `${pads.length} Controller verbunden`;
+          container.setAttribute("aria-label", container.title);
+        }
+        gamepadStates = nextStates;
+      }
+
+      /** Eine Konsolenzeile pro Gamepad-Eingabe (Diagnose): „#index | id“. */
+      function logGamepadAction(index, id) {
+        console.log(`#${index} | ${id}`);
+      }
+
+      /**
+       * Eingabe seit dem letzten Abfragen? Zählt: neu gedrückte Taste oder Achse
+       * (Stick), die sich um mindestens GAMEPAD_AXIS_ACTIVITY_DELTA bewegt hat.
+       * Gehaltene Tasten und ruhende Achsen (auch Drift oder Ruhewert -1) zählen nicht.
+       */
+      function detectGamepadInput(gp, state) {
+        let hasInput = false;
+
+        const pressedNow = Array.from(gp.buttons || [], (b) => Boolean(b && b.pressed));
+        pressedNow.forEach((pressed, i) => {
+          if (pressed && !state.pressedRef[i]) hasInput = true;
+        });
+        state.pressedRef = pressedNow;
+
+        const axesNow = Array.from(gp.axes || []);
+        if (!state.axesRef || state.axesRef.length !== axesNow.length) {
+          state.axesRef = axesNow;
+        } else {
+          axesNow.forEach((v, i) => {
+            if (Math.abs(v - state.axesRef[i]) >= GAMEPAD_AXIS_ACTIVITY_DELTA) {
+              state.axesRef[i] = v;
+              hasInput = true;
+            }
+          });
+        }
+
+        return hasInput;
+      }
+
+      function flashGamepadIcon(state, now) {
+        if (now - state.lastFlashAt < GAMEPAD_FLASH_MIN_INTERVAL_MS) return;
+        state.lastFlashAt = now;
+        if (typeof state.icon.animate !== "function") return;
+        state.icon.animate(
+          [
+            {
+              color: "#4ade80",
+              filter: "drop-shadow(0 0 6px rgba(74, 222, 128, 0.95))",
+              transform: "scale(1.2)",
+            },
+            { color: "#f8fafc", filter: "drop-shadow(0 0 0 rgba(74, 222, 128, 0))", transform: "scale(1)" },
+          ],
+          { duration: 450, easing: "ease-out" }
+        );
+      }
+
+      /** Klick auf ein Symbol: „#index | id | mapping“ in die Browser-Konsole schreiben (Diagnose). */
+      function logClickedGamepad(event) {
+        const icon = event.target.closest(".gamepad-icon");
+        if (!icon) return;
+        if (icon.classList.contains("is-unknown")) {
+          console.log("Kein Controller erkannt. Zum Anzeigen eine Taste am Controller drücken.");
+          return;
+        }
+        const index = Number(icon.dataset.gamepadIndex);
+        const gp = getConnectedGamepads().find((p) => p.index === index);
+        if (!gp) {
+          console.log(`#${index} | nicht mehr verbunden`);
+          return;
+        }
+        // mapping "" heißt: kein Standard-Layout, Tasten-Nummern sind gerätespezifisch.
+        console.log(`#${gp.index} | ${gp.id} | mapping: ${gp.mapping || "(leer, kein Standard-Layout)"}`);
+      }
+
+      function pollGamepads() {
+        const pads = getConnectedGamepads();
+        const key = pads.map((gp) => `${gp.index}:${gp.id}`).join("|");
+        if (key !== gamepadRenderKey) {
+          gamepadRenderKey = key;
+          renderGamepadStatus(pads);
+        }
+
+        const now = performance.now();
+        pads.forEach((gp) => {
+          const state = gamepadStates.get(gp.index);
+          if (!state || !detectGamepadInput(gp, state)) return;
+          logGamepadAction(gp.index, gp.id);
+          flashGamepadIcon(state, now);
+        });
+      }
+
+      /**
+       * Startet die Anzeige. Abgefragt wird per requestAnimationFrame: pausiert Lively
+       * das Wallpaper (z. B. bei Vollbild-Spiel), ruht auch die Abfrage und holt den
+       * Stand beim Fortsetzen nach.
+       */
+      function initGamepadStatus() {
+        gamepadRenderKey = "";
+        if (typeof navigator.getGamepads !== "function") {
+          renderGamepadStatus(
+            [],
+            window.isSecureContext === false
+              ? "Controller-Anzeige nur über https oder localhost verfügbar."
+              : "Controller-Anzeige wird von diesem Browser nicht unterstützt."
+          );
+          return;
+        }
+        renderGamepadStatus([]);
+
+        const container = document.getElementById("gamepad-status");
+        if (container) container.addEventListener("click", logClickedGamepad);
+        window.addEventListener("gamepadconnected", pollGamepads);
+        window.addEventListener("gamepaddisconnected", pollGamepads);
+
+        const loop = () => {
+          pollGamepads();
+          requestAnimationFrame(loop);
+        };
+        requestAnimationFrame(loop);
+      }
+
       /** Start: Hintergrund, ggf. Cache anzeigen, dann API/Fallback laden; bei useApi + Fehler Refresh-Loop. */
       async function init() {
         setBackgroundImage();
@@ -2446,6 +2715,7 @@
             }
           });
         }
+        initGamepadStatus();
         const monthNavPrev = document.getElementById("month-nav-prev");
         const monthNavNext = document.getElementById("month-nav-next");
         if (monthNavPrev) {
