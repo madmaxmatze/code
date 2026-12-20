@@ -2528,13 +2528,13 @@
 
       /**
        * Eigene Controller-Symbole (viewBox 32×24) im Stil des Standard-Symbols:
-       * Gehäuse als Umriss, Sticks als einfacher Ring, Steuerkreuz als Kreuz, Tasten als Punkte.
+       * Gehäuse als Umriss, Sticks als kleiner gefüllter Kreis, Steuerkreuz als Kreuz, Tasten als Punkte.
        * Alles in currentColor, damit das Aufblinken (flashGamepadIcon) greift.
        */
       const gpN = (v) => +v.toFixed(2);
       const gpCircle = (cx, cy, r) =>
         `M${gpN(cx - r)} ${gpN(cy)}a${r} ${r} 0 1 0 ${gpN(2 * r)} 0a${r} ${r} 0 1 0 ${gpN(-2 * r)} 0Z`;
-      const gpStick = (cx, cy) => ({ line: gpCircle(cx, cy, 1.8), dot: "" });
+      const gpStick = (cx, cy) => ({ line: "", dot: gpCircle(cx, cy, 1.25) });
       const gpDpad = (cx, cy) => ({ line: `M${gpN(cx - 2.1)} ${cy}h4.2M${cx} ${gpN(cy - 2.1)}v4.2`, dot: "" });
       const gpFaceButtons = (cx, cy) => ({
         line: "",
@@ -2582,10 +2582,10 @@
       );
       /** Symmetrisches Layout (8BitDo Pro 2): Steuerkreuz oben links, beide Sticks unten mittig. */
       const GAMEPAD_ICON_SVG_SYMMETRIC = buildGamepadOutlineSvg(
-        "M9 3.5C5.5 3.5 3.5 5 2.8 8C2.1 11 1.5 15.5 1.6 18.5C1.7 21 3.3 22.3 5.2 21.8C6.8 21.4 7.8 19.6 9 18" +
-          "C9.7 17.1 10.5 16.8 11.6 16.8H20.4C21.5 16.8 22.3 17.1 23 18C24.2 19.6 25.2 21.4 26.8 21.8" +
-          "C28.7 22.3 30.3 21 30.4 18.5C30.5 15.5 29.9 11 29.2 8C28.5 5 26.5 3.5 23 3.5Z",
-        [gpDpad(7.8, 9.3), gpStick(12, 13), gpStick(20, 13), gpFaceButtons(24.2, 9.3), gpCenterButton(16, 8.6)]
+        "M10 4.5C6.5 4.5 4.6 5.8 3.9 8.6C3.2 11.6 2.4 16.5 2.5 19.6C2.6 22 4 23.2 5.7 22.8C7.1 22.5 7.9 21 8.7 19" +
+          "C9.4 17.2 10.2 15.6 11.8 15.6H20.2C21.8 15.6 22.6 17.2 23.3 19C24.1 21 24.9 22.5 26.3 22.8" +
+          "C28 23.2 29.4 22 29.5 19.6C29.6 16.5 28.8 11.6 28.1 8.6C27.4 5.8 25.5 4.5 22 4.5Z",
+        [gpDpad(7.8, 9.3), gpStick(12, 12.4), gpStick(20, 12.4), gpFaceButtons(24.2, 9.3), gpCenterButton(16, 8.6)]
       );
 
       /**
